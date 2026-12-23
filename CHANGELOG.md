@@ -4,7 +4,7 @@
 
 First release: a Rust port of [ftfy](https://github.com/rspeer/python-ftfy) 6.3.1, with Python bindings that work as a drop-in replacement.
 
-- The same API as ftfy: `fix_text`, `fix_and_explain`, `fix_encoding`, `fix_encoding_and_explain`, `fix_text_segment`, `fix_file`, `guess_bytes`, `apply_plan`, `explain_unicode`, `TextFixerConfig`, `ftfy_rs.fixes`, `ftfy_rs.badness`, and the `sloppy-*` and `utf-8-variants` codecs.
+- The same API as ftfy: `fix_text`, `fix_and_explain`, `fix_encoding`, `fix_encoding_and_explain`, `fix_text_segment`, `fix_file`, `guess_bytes`, `apply_plan`, `explain_unicode`, `TextFixerConfig`, `ftfy_rs.fixes`, `ftfy_rs.badness`, `ftfy_rs.chardata`, `ftfy_rs.formatting`, and the `sloppy-*` and `utf-8-variants` codecs.
 - An `ftfy-rs` command that works like ftfy's `ftfy` command.
 - Identical output to ftfy, explanations included. ftfy's own test suite passes, and 500,000 generated inputs match exactly.
 - Unicode normalization matches the running Python's `unicodedata`, whatever its Unicode version.

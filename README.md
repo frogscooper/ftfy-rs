@@ -120,7 +120,7 @@ cargo install --git https://github.com/frogscooper/ftfy-rs ftfy-rs
 
 The native command handles UTF-8, `utf-8-variants`, UTF-16, Latin-1, Windows-1252, MacRoman, CP437, ISO-8859-2 and ftfy's `sloppy-windows-*` codecs. For any other encoding, use the Python one: `python -m ftfy_rs.cli -e shift_jis ...`.
 
-The API mirrors ftfy: `fix_text`, `fix_and_explain`, `fix_encoding`, `fix_encoding_and_explain`, `fix_text_segment`, `fix_file`, `guess_bytes`, `apply_plan`, `explain_unicode`, `TextFixerConfig`, `ftfy_rs.fixes.*`, `ftfy_rs.badness.*`, and the `sloppy-*`/`utf-8-variants` codecs.
+The API mirrors ftfy: `fix_text`, `fix_and_explain`, `fix_encoding`, `fix_encoding_and_explain`, `fix_text_segment`, `fix_file`, `guess_bytes`, `apply_plan`, `explain_unicode`, `TextFixerConfig`, `ftfy_rs.fixes.*`, `ftfy_rs.badness.*`, `ftfy_rs.chardata.*`, `ftfy_rs.formatting.*`, and the `sloppy-*`/`utf-8-variants` codecs.
 
 From Rust:
 
@@ -137,7 +137,6 @@ Texts over 256 KiB are fixed on rayon's global thread pool. To stay on one threa
 
 - **Lone surrogates.** Rust strings can't hold them, so the Python bindings carry them through as private-use characters U+10F800–U+10FFFF. Input that contains *both* lone surrogates *and* real characters from that range may come out differently.
 - **Unicode versions.** Normalization uses the `unicode-normalization` crate's data (Unicode 18), which is newer than Python's. Because of Unicode's stability policy, the only characters that can differ are ones your Python doesn't know yet. So at import, `ftfy_rs` asks `unicodedata` which those are and leaves them alone, exactly as Python does. The pure Rust crate uses Unicode 18 as-is. The regex character classes (Python's `\w` and `\s`) are generated from Python 3.13, so on other Python versions, characters whose Unicode properties differ between that version and Unicode 15.1 may be classified differently than ftfy would there.
-- **Not ported yet:** the less common parts of `ftfy.chardata`.
 
 ## Development
 

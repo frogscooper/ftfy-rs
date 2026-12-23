@@ -29,7 +29,7 @@ pub use chardata::{decode_utf8_variants, possible_encoding, CHARMAP_ENCODINGS};
 pub use normalize::normalize;
 
 use chardata::{
-    decode_charmap, encode_charmap, has_bit, possible_encodings, LATIN_1, WINDOWS_1252,
+    decode_charmap, encode_charmap_into, has_bit, possible_encodings, LATIN_1, WINDOWS_1252,
 };
 
 /// When to decode HTML entities such as `&amp;`.
@@ -314,6 +314,21 @@ fn next_segment_to_fix(text: &str, pos: usize, max_len: usize, html: UnescapeHtm
     line_start + (found - line_start) / max_len * max_len
 }
 
+/// The index of the first byte equal to `target`, or `bytes.len()` if
+/// there's none. Checks eight bytes at a time.
+pub(crate) fn find_byte(bytes: &[u8], target: u8) -> usize {
+    let (chunks, tail) = bytes.as_chunks::<8>();
+    let mut offset = 0;
+    for chunk in chunks {
+        let mask = eq_mask(u64::from_le_bytes(*chunk), target);
+        if mask != 0 {
+            return offset + (mask.trailing_zeros() / 8) as usize;
+        }
+        offset += 8;
+    }
+    offset + tail.iter().position(|&t| t == target).unwrap_or(tail.len())
+}
+
 /// The index of the first byte equal to `a` or `b`, or `bytes.len()` if
 /// there's none. Checks eight bytes at a time.
 pub(crate) fn find_either(bytes: &[u8], a: u8, b: u8) -> usize {
@@ -336,7 +351,7 @@ pub(crate) fn find_either(bytes: &[u8], a: u8, b: u8) -> usize {
 
 /// 0x80 in each byte of `x` that equals `c`.
 #[inline(always)]
-fn eq_mask(x: u64, c: u8) -> u64 {
+pub(crate) fn eq_mask(x: u64, c: u8) -> u64 {
     const LO: u64 = 0x0101_0101_0101_0101;
     const HI: u64 = 0x8080_8080_8080_8080;
     let t = x ^ (LO * c as u64);
@@ -449,9 +464,12 @@ fn fix_segment_body<'a>(
                 // Python ftfy calls fix_encoding() here without passing on
                 // the config, so the encoding sub-options only take effect
                 // when explanations are on.
-                None => into_changed(fix_encoding_cow(&text, &TextFixerConfig::no_explain())),
+                None => into_changed(fix_encoding_triggered_cow(
+                    &text,
+                    &TextFixerConfig::no_explain(),
+                )),
                 Some(steps) => {
-                    let (fixed, encoding_steps) = fix_encoding_and_explain_cow(&text, config);
+                    let (fixed, encoding_steps) = fix_encoding_and_explain_cow(&text, config, true);
                     steps.extend(encoding_steps);
                     into_changed(fixed)
                 }
@@ -588,7 +606,11 @@ pub fn fix_encoding(text: &str, config: &TextFixerConfig) -> String {
 }
 
 fn fix_encoding_cow<'a>(text: &'a str, config: &TextFixerConfig) -> Cow<'a, str> {
-    fix_encoding_and_explain_cow(text, config).0
+    fix_encoding_and_explain_cow(text, config, false).0
+}
+
+fn fix_encoding_triggered_cow<'a>(text: &'a str, config: &TextFixerConfig) -> Cow<'a, str> {
+    fix_encoding_and_explain_cow(text, config, true).0
 }
 
 /// Detect mojibake and fix it, returning the fixed text and a list of the
@@ -597,13 +619,14 @@ pub fn fix_encoding_and_explain(
     text: &str,
     config: &TextFixerConfig,
 ) -> (String, Vec<ExplanationStep>) {
-    let (fixed, plan) = fix_encoding_and_explain_cow(text, config);
+    let (fixed, plan) = fix_encoding_and_explain_cow(text, config, false);
     (fixed.into_owned(), plan)
 }
 
 fn fix_encoding_and_explain_cow<'a>(
     text: &'a str,
     config: &TextFixerConfig,
+    mut known_triggered: bool,
 ) -> (Cow<'a, str>, Vec<ExplanationStep>) {
     let mut plan_so_far = Vec::new();
     if !config.fix_encoding {
@@ -611,7 +634,8 @@ fn fix_encoding_and_explain_cow<'a>(
     }
     let mut current = Cow::Borrowed(text);
     loop {
-        let (fixed, plan) = fix_encoding_one_step(&current, config);
+        let (fixed, plan) = fix_encoding_one_step(&current, config, known_triggered);
+        known_triggered = false;
         plan_so_far.extend(plan);
         match fixed {
             Some(fixed) if fixed != *current => current = Cow::Owned(fixed),
@@ -625,26 +649,38 @@ fn fix_encoding_and_explain_cow<'a>(
 fn fix_encoding_one_step(
     text: &str,
     config: &TextFixerConfig,
+    known_triggered: bool,
 ) -> (Option<String>, Vec<ExplanationStep>) {
     // ASCII text, and text that doesn't look like mojibake, stays unchanged.
-    if text.is_empty() || text.is_ascii() || !is_bad(text) {
+    if text.is_empty() {
+        return (None, vec![]);
+    }
+    let bad = if known_triggered {
+        badness::is_bad_triggered(text)
+    } else {
+        !text.is_ascii() && is_bad(text)
+    };
+    if !bad {
         return (None, vec![]);
     }
 
     // Suppose the text was supposed to be UTF-8, but it was decoded using a
     // single-byte encoding instead.
     let possible = possible_encodings(text);
+    let mut bytes = Vec::new();
     for (i, &encoding) in CHARMAP_ENCODINGS.iter().enumerate() {
         if !has_bit(possible, i) {
             continue;
         }
-        let mut bytes = encode_charmap(text, i).expect("encodability was checked");
+        let ok = encode_charmap_into(text, i, &mut bytes);
+        debug_assert!(ok, "encodability was checked");
         let mut steps = vec![step("encode", encoding)];
 
         // Put back byte A0 where it was turned into a space. Not in MacRoman,
         // where it would match an en dash followed by a space.
         if config.restore_byte_a0
             && encoding != "macroman"
+            && find_byte(&bytes, b' ') < bytes.len()
             && fixes::ALTERED_UTF8_RE.is_match(&bytes)
         {
             let replaced = fixes::restore_byte_a0(&bytes);
@@ -663,10 +699,10 @@ fn fix_encoding_one_step(
             }
         }
 
-        let (decoding, decoded) = if bytes.contains(&0xED) || bytes.contains(&0xC0) {
+        let (decoding, decoded) = if find_either(&bytes, 0xED, 0xC0) < bytes.len() {
             ("utf-8-variants", decode_utf8_variants(&bytes))
         } else {
-            ("utf-8", String::from_utf8(bytes).ok())
+            ("utf-8", std::str::from_utf8(&bytes).ok().map(str::to_owned))
         };
         if let Some(fixed) = decoded {
             steps.push(step("decode", decoding));
@@ -675,7 +711,7 @@ fn fix_encoding_one_step(
     }
 
     // Look for a-hat-euro sequences that remain, and fix them in isolation.
-    if config.decode_inconsistent_utf8 && fixes::has_utf8_mojibake(text) {
+    if config.decode_inconsistent_utf8 {
         if let Cow::Owned(fixed) = fixes::decode_inconsistent_utf8(text) {
             if fixed != text {
                 return (Some(fixed), vec![step("apply", "decode_inconsistent_utf8")]);
@@ -687,7 +723,8 @@ fn fix_encoding_one_step(
     // first checks whether "windows-1252" is among the possible encodings,
     // but it never is, since only the sloppy version is in the list.)
     if has_bit(possible, LATIN_1) {
-        let bytes = encode_charmap(text, LATIN_1).expect("encodability was checked");
+        let ok = encode_charmap_into(text, LATIN_1, &mut bytes);
+        debug_assert!(ok, "encodability was checked");
         if let Some(fixed) = decode_charmap(&bytes, WINDOWS_1252) {
             if fixed != text {
                 let steps = vec![step("encode", "latin-1"), step("decode", "windows-1252")];

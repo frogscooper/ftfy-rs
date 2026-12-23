@@ -64,18 +64,62 @@ static MASKS: LazyLock<EncodingMasks> = LazyLock::new(|| {
 /// Returns a bitmask of the [`CHARMAP_ENCODINGS`] that could have produced
 /// this text, i.e. those that can encode every character of it.
 pub fn possible_encodings(text: &str) -> u16 {
+    const HI: u64 = 0x8080_8080_8080_8080;
     let masks = &*MASKS;
+    let direct = &masks.direct;
+    let bytes = text.as_bytes();
+    let len = bytes.len();
     let mut mask = ALL_ENCODINGS;
-    for ch in text.chars() {
-        let cp = ch as usize;
-        mask &= if cp < MASK_DIRECT_LEN {
-            masks.direct[cp]
+    let mut i = 0;
+    while i < len {
+        let b = bytes[i];
+        if b < 0x80 {
+            while i + 8 <= len {
+                let word = u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
+                let mask = (word & HI) | crate::eq_mask(word, 0x1A);
+                if mask != 0 {
+                    i += (mask.trailing_zeros() / 8) as usize;
+                    break;
+                }
+                i += 8;
+            }
+            if i < len && bytes[i] < 0x80 {
+                if bytes[i] == 0x1A {
+                    mask &= direct[0x1A];
+                    if mask == 0 {
+                        return 0;
+                    }
+                }
+                i += 1;
+            }
+            continue;
+        }
+        let (cp, step) = if b < 0xE0 {
+            (
+                (((b & 0x1F) as usize) << 6) | ((bytes[i + 1] & 0x3F) as usize),
+                2,
+            )
+        } else if b < 0xF0 {
+            (
+                (((b & 0x0F) as usize) << 12)
+                    | (((bytes[i + 1] & 0x3F) as usize) << 6)
+                    | ((bytes[i + 2] & 0x3F) as usize),
+                3,
+            )
         } else {
+            // No single-byte charmap encodes any non-BMP character.
+            return 0;
+        };
+        mask &= if cp < MASK_DIRECT_LEN {
+            direct[cp]
+        } else {
+            let ch = char::from_u32(cp as u32).unwrap();
             masks.extra.get(&ch).copied().unwrap_or(0)
         };
         if mask == 0 {
-            break;
+            return 0;
         }
+        i += step;
     }
     mask
 }
@@ -125,17 +169,6 @@ impl Encoder {
         extra.sort_unstable();
         Encoder { direct, extra }
     }
-
-    fn encode(&self, ch: char) -> Option<u8> {
-        let cp = ch as usize;
-        if cp < MASK_DIRECT_LEN {
-            let byte = self.direct[cp];
-            (byte != NO_BYTE).then_some(byte as u8)
-        } else {
-            let i = self.extra.binary_search_by_key(&ch, |&(c, _)| c).ok()?;
-            Some(self.extra[i].1)
-        }
-    }
 }
 
 static ENCODERS: LazyLock<Vec<Encoder>> = LazyLock::new(|| {
@@ -145,14 +178,68 @@ static ENCODERS: LazyLock<Vec<Encoder>> = LazyLock::new(|| {
         .collect()
 });
 
-/// Encode text with the single-byte codec at `index` in the tables.
-pub(crate) fn encode_charmap(text: &str, index: usize) -> Option<Vec<u8>> {
+/// Encode text with the single-byte codec at `index` in the tables, reusing
+/// `out`'s buffer.
+pub(crate) fn encode_charmap_into(text: &str, index: usize, out: &mut Vec<u8>) -> bool {
     let encoder = &ENCODERS[index];
-    let mut out = Vec::with_capacity(text.len());
-    for ch in text.chars() {
-        out.push(encoder.encode(ch)?);
+    let direct = &encoder.direct;
+    out.clear();
+    out.reserve(text.len());
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    while i < len {
+        let b = bytes[i];
+        if b < 0x80 {
+            if b != 0x1A {
+                out.push(b);
+            } else {
+                let byte = direct[0x1A];
+                if byte == NO_BYTE {
+                    return false;
+                }
+                out.push(byte as u8);
+            }
+            i += 1;
+        } else if b < 0xE0 {
+            let cp = (((b & 0x1F) as usize) << 6) | ((bytes[i + 1] & 0x3F) as usize);
+            let byte = direct[cp];
+            if byte == NO_BYTE {
+                return false;
+            }
+            out.push(byte as u8);
+            i += 2;
+        } else if b < 0xF0 {
+            let cp = (((b & 0x0F) as usize) << 12)
+                | (((bytes[i + 1] & 0x3F) as usize) << 6)
+                | ((bytes[i + 2] & 0x3F) as usize);
+            let byte = if cp < MASK_DIRECT_LEN {
+                let b = direct[cp];
+                if b == NO_BYTE {
+                    return false;
+                }
+                b as u8
+            } else {
+                let ch = char::from_u32(cp as u32).unwrap();
+                match encoder.extra.binary_search_by_key(&ch, |&(c, _)| c) {
+                    Ok(idx) => encoder.extra[idx].1,
+                    Err(_) => return false,
+                }
+            };
+            out.push(byte);
+            i += 3;
+        } else {
+            return false;
+        }
     }
-    Some(out)
+    true
+}
+
+/// Encode text with the single-byte codec at `index` in the tables.
+#[cfg(test)]
+pub(crate) fn encode_charmap(text: &str, index: usize) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len());
+    encode_charmap_into(text, index, &mut out).then_some(out)
 }
 
 /// Decode bytes with the single-byte codec at `index` in the tables.

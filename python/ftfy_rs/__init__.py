@@ -157,61 +157,19 @@ Python Unicode HOWTO:
 """
 
 
-def _check_text(text: Any) -> None:
-    if isinstance(text, bytes):
-        raise UnicodeError(BYTES_ERROR_TEXT)
-
-
 def _explained(text: str, steps: list[tuple[str, str]] | None) -> ExplainedText:
     if steps is None:
         return ExplainedText(text, None)
     return ExplainedText(text, [ExplanationStep(*step) for step in steps])
 
 
-def fix_text(text: str, config: TextFixerConfig | None = None, **kwargs: Any) -> str:
-    r"""
-    Given Unicode text as input, fix inconsistencies and glitches in it,
-    such as mojibake (text that was decoded in the wrong encoding).
+fix_text = _native.fix_text
+fix_texts = _native.fix_texts
+fix_encoding = _native.fix_encoding
+fix_text_segment = _native.fix_text_segment
 
-        >>> fix_text('âœ” No problems')
-        '✔ No problems'
-
-        >>> print(fix_text("&macr;\\_(ã\x83\x84)_/&macr;"))
-        ¯\_(ツ)_/¯
-
-        >>> fix_text('Broken text&hellip; it&#x2019;s ﬂubberiﬁc!')
-        "Broken text... it's flubberific!"
-
-        >>> fix_text('ＬＯＵＤ　ＮＯＩＳＥＳ')
-        'LOUD NOISES'
-
-    This function fixes text in independent segments, which are usually lines
-    of text, or arbitrarily broken up every 1 million codepoints (configurable
-    with `config.max_decode_length`) if there aren't enough line breaks.
-    """
-    config = _config_from_kwargs(config, kwargs, explain=False)
-    _check_text(text)
-    return _native.fix_text(text, config)
-
-
-def fix_texts(
-    texts: Iterable[str], config: TextFixerConfig | None = None, **kwargs: Any
-) -> list[str]:
-    """
-    Fix many texts at once. This gives the same result as
-    ``[fix_text(text, config) for text in texts]``, but large batches are
-    fixed in parallel on all CPU cores, with the GIL released.
-
-    This function isn't part of ftfy; it's an addition in ftfy_rs.
-
-        >>> fix_texts(['schÃ¶n', 'âœ” No problems', 'already fine'])
-        ['schön', '✔ No problems', 'already fine']
-
-    Every item must be a str. The number of threads can be set with the
-    RAYON_NUM_THREADS environment variable.
-    """
-    config = _config_from_kwargs(config, kwargs, explain=False)
-    return _native.fix_texts(texts, config)
+# Some alternate names for the main functions
+ftfy = fix_text
 
 
 def fix_and_explain(
@@ -224,9 +182,7 @@ def fix_and_explain(
     The explanation is a list of steps that can be applied with
     :func:`apply_plan`, or if config.explain is False, it will be None.
     """
-    _check_text(text)
-    config = _config_from_kwargs(config, kwargs, explain=True)
-    return _explained(*_native.fix_and_explain(text, config))
+    return _explained(*_native.fix_and_explain(text, config, **kwargs))
 
 
 def fix_encoding_and_explain(
@@ -239,38 +195,7 @@ def fix_encoding_and_explain(
         >>> fix_encoding_and_explain("sÃ³")
         ExplainedText(text='só', explanation=[('encode', 'latin-1'), ('decode', 'utf-8')])
     """
-    _check_text(text)
-    config = _config_from_kwargs(config, kwargs, explain=True)
-    return _explained(*_native.fix_encoding_and_explain(text, config))
-
-
-def fix_encoding(text: str, config: TextFixerConfig | None = None, **kwargs: Any) -> str:
-    """
-    Apply just the encoding-fixing steps of ftfy to this text. Returns the
-    fixed text, discarding the explanation.
-
-        >>> fix_encoding("Ã³")
-        'ó'
-        >>> fix_encoding("&ATILDE;&SUP3;")
-        '&ATILDE;&SUP3;'
-    """
-    _check_text(text)
-    config = _config_from_kwargs(config, kwargs, explain=False)
-    return _native.fix_encoding(text, config)
-
-
-# Some alternate names for the main functions
-ftfy = fix_text
-
-
-def fix_text_segment(text: str, config: TextFixerConfig | None = None, **kwargs: Any) -> str:
-    """
-    Fix text as a single segment, with a consistent sequence of steps that
-    are applied to fix the text. Discard the explanation.
-    """
-    _check_text(text)
-    config = _config_from_kwargs(config, kwargs, explain=False)
-    return _native.fix_text_segment(text, config)
+    return _explained(*_native.fix_encoding_and_explain(text, config, **kwargs))
 
 
 def fix_file(

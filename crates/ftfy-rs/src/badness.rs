@@ -60,36 +60,67 @@ pub(crate) fn is_trigger(prev: u8, class: u8) -> bool {
 /// match. Text that doesn't can't be bad, and that's much cheaper to check
 /// than running the regex.
 pub(crate) fn has_trigger(text: &str) -> bool {
+    const HI: u64 = 0x8080_8080_8080_8080;
     let bytes = text.as_bytes();
+    let len = bytes.len();
     let mut prev = 0;
     let mut i = 0;
-    while i < bytes.len() {
+    while i < len {
         let b = bytes[i];
-        // The text is valid UTF-8, and the classes are all two or three
-        // byte sequences.
-        let (cp, len) = match b {
-            0x00..=0x7F => {
+        if b < 0x80 {
+            while i + 8 <= len {
+                let word = u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
+                let mask = word & HI;
+                if mask != 0 {
+                    let skip = (mask.trailing_zeros() / 8) as usize;
+                    prev = 0;
+                    i += skip;
+                    break;
+                }
+                prev = 0;
+                i += 8;
+            }
+            while i < len && bytes[i] < 0x80 {
                 prev = 0;
                 i += 1;
+            }
+            continue;
+        }
+        // The text is valid UTF-8, and the classes are all two or three
+        // byte sequences.
+        let (cp, step) = if b < 0xE0 {
+            ((((b & 0x1F) as u32) << 6) | (bytes[i + 1] & 0x3F) as u32, 2)
+        } else if b < 0xF0 {
+            if (0xE5..=0xE9).contains(&b) || (b == 0xE4 && bytes[i + 1] >= 0xB8) {
+                prev = 0;
+                i += 3;
                 continue;
             }
-            0xC0..=0xDF => (((b & 0x1F) as u32) << 6 | (bytes[i + 1] & 0x3F) as u32, 2),
-            0xE0..=0xEF => (
-                ((b & 0x0F) as u32) << 12
-                    | ((bytes[i + 1] & 0x3F) as u32) << 6
+            (
+                (((b & 0x0F) as u32) << 12)
+                    | (((bytes[i + 1] & 0x3F) as u32) << 6)
                     | (bytes[i + 2] & 0x3F) as u32,
                 3,
-            ),
-            _ => (0x10000, 4),
+            )
+        } else {
+            prev = 0;
+            i += 4;
+            continue;
         };
-        let class = class(cp);
-        if is_trigger(prev, class) {
+        let c = CLASSES[cp as usize];
+        if c != 0 && is_trigger(prev, c) {
             return true;
         }
-        prev = class;
-        i += len;
+        prev = c;
+        i += step;
     }
     false
+}
+
+/// Like [`is_bad`], when the caller already knows `has_trigger(text)` is true.
+#[inline]
+pub(crate) fn is_bad_triggered(text: &str) -> bool {
+    BADNESS_RE.is_match(text)
 }
 
 /// Count the number of unlikely character sequences in the text. A badness

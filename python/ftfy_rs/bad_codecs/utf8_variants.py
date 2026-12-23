@@ -10,7 +10,7 @@ codepoint 0.
 This is particularly relevant in Python 3, which provides no other way of
 decoding CESU-8 [1]_.
 
-The easiest way to use the codec is to simply import `ftfy.bad_codecs`:
+The easiest way to use the codec is to simply import `ftfy_rs.bad_codecs`:
 
     >>> import ftfy_rs.bad_codecs
     >>> result = b'here comes a null! \xc0\x80'.decode('utf-8-var')
@@ -168,17 +168,14 @@ class IncrementalDecoder(UTF8IncrementalDecoder):
             if len(input) > 1:
                 # Decode the two-byte sequence 0xc0 0x80.
                 return "\u0000", 2
-            else:
-                if final:
-                    # We hit the end of the stream. Let the superclass method
-                    # handle it.
-                    return sup(input, errors, True)
-                else:
-                    # Wait to see another byte.
-                    return "", 0
-        else:
-            # Decode a possible six-byte sequence starting with 0xed.
-            return IncrementalDecoder._buffer_decode_surrogates(sup, input, errors, final)
+            if final:
+                # We hit the end of the stream. Let the superclass method
+                # handle it.
+                return sup(input, errors, True)
+            # Wait to see another byte.
+            return "", 0
+        # Decode a possible six-byte sequence starting with 0xed.
+        return IncrementalDecoder._buffer_decode_surrogates(sup, input, errors, final)
 
     @staticmethod
     def _buffer_decode_surrogates(
@@ -207,28 +204,25 @@ class IncrementalDecoder(UTF8IncrementalDecoder):
                 # handle it as normal UTF-8. It might be a Hangul character
                 # or an error.
                 return sup(input, errors, final)
-            else:
-                # We found a surrogate, the stream isn't over yet, and we don't
-                # know enough of the following bytes to decode anything, so
-                # consume zero bytes and wait.
-                return "", 0
-        else:
-            if CESU8_RE.match(input):
-                # Given this is a CESU-8 sequence, do some math to pull out
-                # the intended 20-bit value, and consume six bytes.
-                codepoint = (
-                    ((input[1] & 0x0F) << 16)
-                    + ((input[2] & 0x3F) << 10)
-                    + ((input[4] & 0x0F) << 6)
-                    + (input[5] & 0x3F)
-                    + 0x10000
-                )
-                return chr(codepoint), 6
-            else:
-                # This looked like a CESU-8 sequence, but it wasn't one.
-                # 0xed indicates the start of a three-byte sequence, so give
-                # three bytes to the superclass to decode as usual.
-                return sup(input[:3], errors, False)
+            # We found a surrogate, the stream isn't over yet, and we don't
+            # know enough of the following bytes to decode anything, so
+            # consume zero bytes and wait.
+            return "", 0
+        if CESU8_RE.match(input):
+            # Given this is a CESU-8 sequence, do some math to pull out
+            # the intended 20-bit value, and consume six bytes.
+            codepoint = (
+                ((input[1] & 0x0F) << 16)
+                + ((input[2] & 0x3F) << 10)
+                + ((input[4] & 0x0F) << 6)
+                + (input[5] & 0x3F)
+                + 0x10000
+            )
+            return chr(codepoint), 6
+        # This looked like a CESU-8 sequence, but it wasn't one.
+        # 0xed indicates the start of a three-byte sequence, so give
+        # three bytes to the superclass to decode as usual.
+        return sup(input[:3], errors, False)
 
 
 # The encoder is identical to UTF-8.
@@ -250,7 +244,7 @@ class StreamReader(codecs.StreamReader):
 CODEC_INFO = codecs.CodecInfo(
     name=NAME,
     encode=StreamWriter.encode,
-    decode=StreamReader.decode,
+    decode=StreamReader.decode,  # type: ignore[arg-type]
     incrementalencoder=IncrementalEncoder,
     incrementaldecoder=IncrementalDecoder,
     streamreader=StreamReader,

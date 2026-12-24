@@ -13,5 +13,5 @@ crate-type = ["cdylib"]
 
 [dependencies]
 ftfy-rs = { path = "../ftfy-rs" }
-pyo3 = { version = "0.25", features = ["extension-module"] }
+pyo3 = { version = "0.30", features = ["extension-module"] }
 rayon = "1"

@@ -32,7 +32,7 @@ Python wheels go to PyPI through GitHub Actions ([`release.yml`](.github/workflo
    git push origin v0.1.0
    ```
 
-   The workflow builds wheels for Linux (glibc and musl, x86_64 and aarch64), macOS (Intel and Apple silicon) and Windows (x64 and Arm), for CPython 3.9–3.14, tests them, and publishes them with the sdist.
+   The workflow builds wheels for Linux (glibc and musl, x86_64 and aarch64), macOS (Intel and Apple silicon) and Windows (x64 and Arm), for CPython 3.9–3.15, tests them, and publishes them with the sdist.
 
 5. Publish the Rust crate:
 

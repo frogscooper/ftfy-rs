@@ -42,7 +42,7 @@ struct Text<'a> {
 }
 
 fn check_pystring<'py>(text: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyString>> {
-    if let Ok(s) = text.downcast::<PyString>() {
+    if let Ok(s) = text.cast::<PyString>() {
         return Ok(s.clone());
     }
     if text.is_instance_of::<PyBytes>() {
@@ -60,7 +60,7 @@ fn extract_text<'a>(s: &'a Bound<'_, PyString>) -> PyResult<Text<'a>> {
         });
     }
     let encoded = s.call_method1("encode", ("utf-8", "surrogatepass"))?;
-    let bytes = encoded.downcast::<PyBytes>()?.as_bytes();
+    let bytes = encoded.cast::<PyBytes>()?.as_bytes();
     Ok(Text {
         text: Cow::Owned(escape_surrogates(bytes)),
         escaped: true,
@@ -112,7 +112,7 @@ fn to_python<'py>(py: Python<'py>, text: &str, escaped: bool) -> PyResult<Bound<
 
 fn parse_unescape_html(val: &Bound<'_, PyAny>) -> PyResult<UnescapeHtml> {
     if val
-        .downcast::<PyString>()
+        .cast::<PyString>()
         .is_ok_and(|s| s.to_str().ok() == Some("auto"))
     {
         Ok(UnescapeHtml::Auto)
@@ -214,7 +214,7 @@ fn parse_config_with_kwargs(
 /// Run `f` on the text, releasing the GIL if the text is long.
 fn run<T: Send>(py: Python<'_>, text: &str, f: impl FnOnce(&str) -> T + Send) -> T {
     if text.len() > RELEASE_GIL_LEN {
-        py.allow_threads(|| f(text))
+        py.detach(|| f(text))
     } else {
         f(text)
     }
@@ -284,7 +284,7 @@ fn fix_texts<'py>(
     let mut strings = Vec::with_capacity(hint);
     for (i, item) in texts.try_iter()?.enumerate() {
         let item = item?;
-        match item.downcast_into::<PyString>() {
+        match item.cast_into::<PyString>() {
             Ok(s) => strings.push(s),
             Err(err) => {
                 let item = err.into_inner();
@@ -321,7 +321,7 @@ fn fix_texts<'py>(
     let fixed: Vec<Option<String>> = if total_len < PARALLEL_MIN_LEN {
         extracted.iter().map(fix_one).collect()
     } else {
-        py.allow_threads(|| extracted.par_iter().map(fix_one).collect())
+        py.detach(|| extracted.par_iter().map(fix_one).collect())
     };
 
     let mut out_items = Vec::with_capacity(strings.len());

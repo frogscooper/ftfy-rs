@@ -1,6 +1,15 @@
 # ftfy-rs
 
+[![CI](https://github.com/frogscooper/ftfy-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/frogscooper/ftfy-rs/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/ftfy-rs.svg)](https://pypi.org/project/ftfy-rs/)
+[![crates.io](https://img.shields.io/crates/v/ftfy-rs.svg)](https://crates.io/crates/ftfy-rs)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 A fast, drop-in replacement for [ftfy](https://github.com/rspeer/python-ftfy) ("fixes text for you"), written in Rust.
+
+```bash
+pip install ftfy-rs
+```
 
 ```python
 import ftfy_rs as ftfy
@@ -11,7 +20,7 @@ ftfy.fix_and_explain("sÃ³")
 # ExplainedText(text='só', explanation=[('encode', 'latin-1'), ('decode', 'utf-8')])
 ```
 
-**Byte-for-byte identical output to ftfy 6.3.1: 20–80× faster on single strings, and 200–500× on whole documents.**
+**Byte-for-byte identical output to ftfy 6.3.1: 30–200× faster on single strings, and 200–500× on whole documents.**
 
 ## Status
 
@@ -85,11 +94,12 @@ The pipeline in [`lib.rs`](https://github.com/frogscooper/ftfy-rs/blob/master/cr
 
 ## Using it
 
-From Python (not on PyPI yet, so build from source with [maturin](https://www.maturin.rs/)):
+From Python (prebuilt wheels for Linux, macOS, and Windows, Python 3.9–3.15):
 
 ```bash
-pip install maturin
-maturin develop --release
+pip install ftfy-rs
+# or with uv:
+uv add ftfy-rs
 ```
 
 It also installs an `ftfy-rs` command that works like ftfy's `ftfy` command:
@@ -98,10 +108,16 @@ It also installs an `ftfy-rs` command that works like ftfy's `ftfy` command:
 ftfy-rs mojibake.txt -o fixed.txt
 ```
 
-To fix many strings at once, such as a column of data, use `fix_texts`. It's an addition that ftfy doesn't have, and gives the same results as calling `fix_text` on each string, but runs in parallel with the GIL released:
+To fix many strings at once, such as a DataFrame column or LLM pretraining corpus, use `fix_texts`. It's an addition that ftfy doesn't have, and gives the same results as calling `fix_text` on each string, but runs in parallel across all CPU cores with the GIL released (~1.5M strings/s on 16 threads):
 
 ```python
-fixed = ftfy_rs.fix_texts(df["comment"].tolist())
+# pandas
+df["comment"] = ftfy_rs.fix_texts(df["comment"].tolist())
+
+# Polars
+df = df.with_columns(
+    pl.Series("comment", ftfy_rs.fix_texts(df["comment"].to_list()))
+)
 ```
 
 There's also a native `ftfy-rs` command, written in Rust, for large files. It takes the same options as ftfy's command and gives byte-for-byte the same output and error messages, but runs on all cores. On a 10.5 MB file with 16 CPU threads (`python bench/bench_cli.py`):
@@ -115,7 +131,7 @@ There's also a native `ftfy-rs` command, written in Rust, for large files. It ta
 Install it with Cargo:
 
 ```bash
-cargo install --git https://github.com/frogscooper/ftfy-rs ftfy-rs
+cargo install ftfy-rs
 ```
 
 The native command handles UTF-8, `utf-8-variants`, UTF-16, Latin-1, Windows-1252, MacRoman, CP437, ISO-8859-2 and ftfy's `sloppy-windows-*` codecs. For any other encoding, use the Python one: `python -m ftfy_rs.cli -e shift_jis ...`.

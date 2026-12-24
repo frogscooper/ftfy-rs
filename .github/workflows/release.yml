@@ -30,6 +30,7 @@ env:
     3.12
     3.13
     3.14
+    3.15
 
 jobs:
   linux:
@@ -103,6 +104,7 @@ jobs:
               3.12
               3.13
               3.14
+              3.15
           # Windows on Arm has no CPython builds before 3.11.
           - runner: windows-11-arm
             target: aarch64
@@ -112,6 +114,7 @@ jobs:
               3.12
               3.13
               3.14
+              3.15
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
